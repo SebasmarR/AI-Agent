@@ -1,0 +1,5 @@
+langchain-core
+langgraph
+langchain-google-genai
+python-dotenv
+semgrep

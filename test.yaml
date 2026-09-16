@@ -1,0 +1,134 @@
+openapi: 3.0.3
+info:
+  title: Vulnerable Demo API
+  description: An OpenAPI 3.0 specification intentionally designed with common security vulnerabilities for educational and testing purposes.
+  version: 1.0.0
+
+servers:
+  - url: https://api.vulnerable-demo.local/v1
+
+paths:
+  /login:
+    post:
+      summary: User Login
+      description: Authenticates a user and returns an unsecured token containing plaintext role data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+              required:
+                - username
+                - password
+      responses:
+        '200':
+          description: Successful login with excessive token data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                token:
+                  type: string
+                  example: "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiYWRtaW4ifQ."
+                debug_info:
+                  type: object
+                  description: "VULNERABILITY: Internal server debug information leaked in response."
+                  properties:
+                    internal_db_host:
+                      type: string
+                      example: "10.0.4.15"
+                    server_version:
+                      type: string
+                      example: "Node.js v14.17.0 (Debug Mode)"
+
+  /users:
+    get:
+      summary: Get All Users
+      description: "VULNERABILITY: Missing Authentication & Authorization. Any unauthenticated user can retrieve all users along with sensitive private data."
+      responses:
+        '200':
+          description: List of users with sensitive PII and secrets exposed
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    username:
+                      type: string
+                    email:
+                      type: string
+                    password_hash:
+                      type: string
+                      description: "VULNERABILITY: Excessive Data Exposure (Password hashes exposed in list response)"
+                    api_secret_key:
+                      type: string
+                      description: "VULNERABILITY: Plaintext API secret exposed."
+
+  /users/{id}:
+    get:
+      summary: Get User by ID
+      description: "VULNERABILITY: Insecure Direct Object Reference (IDOR). No check to verify if the requesting user is authorized to view this user profile."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric user ID
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: User profile details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  username:
+                    type: string
+                  credit_card:
+                    type: string
+                    description: "VULNERABILITY: Sensitive financial information exposed without masking."
+                  ssn:
+                    type: string
+                    description: "VULNERABILITY: Highly sensitive PII exposed."
+
+  /admin/execute:
+    post:
+      summary: Execute Admin Command
+      description: "VULNERABILITY: Broken Object Level Authorization & Command Injection vulnerability vector via unsanitized input parameter."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                command:
+                  type: string
+                  description: "System command to run on server (VULNERABILITY)"
+                  example: "ping -c 1 127.0.0.1"
+              required:
+                - command
+      responses:
+        '200':
+          description: Command execution output
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  output:
+                    type: string
