@@ -1,5 +1,12 @@
+langchain>=1.3.3
 langchain-core
 langgraph
 langchain-google-genai
+langchain-ollama
+langsmith
 python-dotenv
 semgrep
+schemathesis>=4
+
+# Observabilidad opcional: define LANGSMITH_API_KEY para trazar rutas y tiempos.
+# Nuclei se autoinstala en tools/bin/ (no viene por pip).

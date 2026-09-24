@@ -1,5 +1,10 @@
-/__pycache__
+__pycache__/
 /.vscode
+/tools/bin
+.agent_venv
+.schemathesis/
+.hypothesis/
+/output
 /To-Do-API-v3
 /VAmPI
 /venv
