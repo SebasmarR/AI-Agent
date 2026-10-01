@@ -27,7 +27,10 @@ from graph import build_graph
 from tools.file_loader import build_message
 
 load_dotenv()
+# Silencia avisos cosméticos de la librería de Google (no son errores).
 logging.getLogger("google_genai.types").setLevel(logging.ERROR)
+logging.getLogger("google_genai").setLevel(logging.ERROR)
+logging.getLogger("google.genai").setLevel(logging.ERROR)
 warnings.filterwarnings(
     "ignore", message="there are non-text parts in the response")
 
@@ -88,9 +91,10 @@ def _resume(graph, result, config):
 
 def main():
     print("Agente de vulnerabilidades REST API (multi-nodo)")
-    print("Analiza una ruta de proyecto o haz una pregunta sobre tu API.")
-    print("Modos: '/sast' (ligero, solo estático) o '/dast' (robusto, + dinámico).")
-    print("En modo dinámico TÚ despliegas la API y el agente pide su URL (HITL).")
+    print("Pídele 'analiza mi API <ruta>' y hará el análisis estático (SAST) y")
+    print("luego te preguntará si tu API está encendida para el dinámico (DAST).")
+    print("Comandos: '/sast' solo estático (no pregunta) · '/dast' fuerza el completo.")
+    print("Tú despliegas la API; el agente te pedirá su URL antes del DAST.")
     print("Usa 'salir' o Ctrl+C para terminar.\n")
 
     _init_langsmith()

@@ -23,11 +23,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # Límite duro del subprocess (red de seguridad). El presupuesto real lo marca
 # MAX_TIME, que hace que Schemathesis termine solo mucho antes.
 TIMEOUT = int(os.getenv("SCHEMATHESIS_TIMEOUT", "150"))
-# Ejemplos por operación. Como el DAST corre en paralelo con el SAST, podemos
-# permitir más cobertura sin penalizar el tiempo total del escaneo.
-MAX_EXAMPLES = int(os.getenv("SCHEMATHESIS_MAX_EXAMPLES", "15"))
-# Presupuesto de tiempo total del run; Schemathesis para al agotarlo.
-MAX_TIME = int(os.getenv("SCHEMATHESIS_MAX_TIME", "90"))
+# Ejemplos por operación. Un valor moderado da buena cobertura sin alargar el run.
+MAX_EXAMPLES = int(os.getenv("SCHEMATHESIS_MAX_EXAMPLES", "10"))
+# Presupuesto de tiempo total del run; Schemathesis para al agotarlo. Alineado
+# con Nuclei (~60s) para que el DAST en paralelo termine en ~1 min.
+MAX_TIME = int(os.getenv("SCHEMATHESIS_MAX_TIME", "60"))
 # Fases a ejecutar. coverage detecta muchos fallos de contrato (status/tipos no
 # documentados), así que la incluimos; stateful queda fuera por lenta.
 PHASES = os.getenv("SCHEMATHESIS_PHASES", "examples,coverage,fuzzing")

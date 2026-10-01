@@ -22,12 +22,20 @@ from langchain_core.tools import tool
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = ROOT / "tools" / "bin"
-TIMEOUT = int(os.getenv("NUCLEI_TIMEOUT", "150"))
-# Severidad a escanear. Incluimos low+ para capturar más hallazgos; excluimos
-# solo el ruido "info". Como Nuclei corre en paralelo, el coste extra se absorbe.
-SEVERITY = os.getenv("NUCLEI_SEVERITY", "low,medium,high,critical")
-# Timeout por petición individual (segundos).
+# Límite duro del proceso (red de seguridad). El presupuesto real lo marca
+# MAX_TIME (flag -mt de nuclei), que hace que termine solo mucho antes.
+TIMEOUT = int(os.getenv("NUCLEI_TIMEOUT", "120"))
+# Presupuesto de tiempo que le damos a Nuclei para todo el escaneo (segundos).
+MAX_TIME = os.getenv("NUCLEI_MAX_TIME", "60")
+# Severidad a escanear: medium+ evita el enorme volumen de plantillas info/low
+# y acelera muchísimo. Configurable si se quiere más cobertura.
+SEVERITY = os.getenv("NUCLEI_SEVERITY", "medium,high,critical")
+# Etiquetas relevantes para una API web: exposiciones, malas configuraciones,
+# CVEs y errores. Acota a lo útil en vez de correr TODAS las plantillas.
+TAGS = os.getenv("NUCLEI_TAGS", "exposure,misconfig,cve,tech")
+# Timeout por petición individual (segundos) y límite de errores por host.
 REQ_TIMEOUT = os.getenv("NUCLEI_REQ_TIMEOUT", "5")
+RATE_LIMIT = os.getenv("NUCLEI_RATE_LIMIT", "200")
 _RELEASES_API = "https://api.github.com/repos/projectdiscovery/nuclei/releases/latest"
 
 
@@ -123,6 +131,29 @@ def _result(status: str, target: str, reason: str) -> str:
                       ensure_ascii=False)
 
 
+def _parse_findings(output: str) -> list:
+    """Convierte la salida JSONL de Nuclei en una lista de hallazgos simples."""
+    findings = []
+    for line in (output or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        info = item.get("info", {}) or {}
+        findings.append({
+            "template_id": item.get("template-id"),
+            "name": info.get("name"),
+            "severity": info.get("severity"),
+            "type": item.get("type"),
+            "matched_url": item.get("matched-at"),
+            "description": info.get("description"),
+        })
+    return findings
+
+
 @tool
 def nuclei_dast_scan(target_url: str) -> str:
     """Escaneo dinámico (DAST) de caja negra con Nuclei contra una URL.
@@ -149,7 +180,12 @@ def nuclei_dast_scan(target_url: str) -> str:
     command = [
         exe, "-u", target_url,
         "-severity", SEVERITY,   # solo severidades relevantes -> mucho más rápido
+        "-tags", TAGS,           # solo plantillas útiles para una API web
+        # Nuclei se detiene solo al agotar el presupuesto
+        "-max-time", f"{MAX_TIME}s",
         "-timeout", REQ_TIMEOUT,
+        "-rate-limit", RATE_LIMIT,
+        "-mhe", "10",            # salta el host tras 10 errores (no se cuelga)
         "-ni",                   # sin interactsh: evita esperas por callbacks OAST
         "-jsonl", "-no-color", "-silent",
     ]
@@ -157,9 +193,18 @@ def nuclei_dast_scan(target_url: str) -> str:
         completed = subprocess.run(
             command, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=TIMEOUT, check=False)
-    except subprocess.TimeoutExpired:
-        return _result("timeout", target_url,
-                       f"Nuclei superó el límite de {TIMEOUT} segundos.")
+    except subprocess.TimeoutExpired as expired:
+        # Aun con timeout duro, aprovechamos lo que Nuclei alcanzó a reportar.
+        partial = (expired.stdout or "")
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", "replace")
+        findings = _parse_findings(partial)
+        return json.dumps({
+            "tool": "nuclei", "status": "timeout", "target_url": target_url,
+            "reason": f"Nuclei superó el límite de {TIMEOUT}s; se reportan los "
+            f"hallazgos parciales ({len(findings)}).",
+            "findings": findings,
+        }, ensure_ascii=False, indent=2)
     except OSError as error:
         return _result("error", target_url, f"No se pudo ejecutar Nuclei: {error}")
 
@@ -171,25 +216,7 @@ def nuclei_dast_scan(target_url: str) -> str:
         return _result("completed_no_findings", target_url,
                        "Nuclei no detectó vulnerabilidades dinámicas.")
 
-    findings = []
-    for line in output.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        info = item.get("info", {}) or {}
-        findings.append({
-            "template_id": item.get("template-id"),
-            "name": info.get("name"),
-            "severity": info.get("severity"),
-            "type": item.get("type"),
-            "matched_url": item.get("matched-at"),
-            "description": info.get("description"),
-        })
-
+    findings = _parse_findings(output)
     return json.dumps({
         "tool": "nuclei",
         "status": "completed" if findings else "completed_no_findings",

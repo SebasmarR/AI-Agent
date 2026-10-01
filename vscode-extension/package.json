@@ -1,0 +1,59 @@
+{
+  "name": "apisec-agent",
+  "displayName": "API Security Agent",
+  "description": "Analiza la seguridad de tu API REST (SAST + DAST) desde el chat de VS Code.",
+  "version": "0.0.1",
+  "publisher": "tesis",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "activationEvents": [
+    "onChatParticipant:rsagent.agent",
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "rsagent.agent",
+        "name": "rsagent",
+        "fullName": "RSAgent",
+        "description": "Analiza la seguridad de tu API REST. Permite /sast para analisis estático y /full para análisis completo (estático + dinámico).",
+        "isSticky": true,
+        "commands": [
+          {
+            "name": "sast",
+            "description": "Análisis estático (solo código, no toca la API)"
+          },
+          {
+            "name": "full",
+            "description": "Análisis completo: estático + dinámico contra la API en ejecución"
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "API Security Agent",
+      "properties": {
+        "apisec.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "URL del servidor local del agente (server.py con uvicorn)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.4.0"
+  }
+}

@@ -1,15 +1,3 @@
-"""Prompts localizados por nodo del grafo.
-
-En vez de un único prompt gigante que cubre todos los casos, cada nodo del grafo
-tiene aquí un prompt CORTO y con un propósito único. Así son fáciles de leer,
-versionar y probar por separado.
-
-Principio de confianza (acordado en la reunión): los resultados de SAST y DAST
-son la fuente de verdad. El agente NO los cuestiona ni los reejecuta: los
-interpreta, prioriza y añade recomendaciones. No inventa hallazgos.
-"""
-
-# --- Router: clasifica la intención del usuario --------------------------------
 ROUTER_PROMPT = """Eres un clasificador. Lee el mensaje del usuario y decide a
 qué categoría pertenece. Responde ÚNICAMENTE con una de estas etiquetas exactas,
 sin explicación:
@@ -21,6 +9,8 @@ sin explicación:
 - offtopic     : el mensaje no trata sobre la API ni su seguridad.
 
 Reglas:
+- Si el usuario menciona "explica", "qué hace", "cómo funciona", "arquitectura",
+  "endpoints", "documentación" -> conceptual.
 - Si el usuario menciona "completo", "robusto", "a fondo", "dinámico", "DAST",
   "pruebas en ejecución" -> dast.
 - Si pide "rápido", "ligero", "solo el código", "estático", "SAST" -> sast.
@@ -65,12 +55,14 @@ los de Semgrep (SAST). Todos son la fuente de verdad.
 Tu trabajo: interpretarlos y combinarlos, priorizar por severidad y recomendar
 correcciones. Cita explícitamente los hallazgos de cada herramienta (usa su
 campo status para saber si corrió, no corrió, o falló). No inventes resultados
-que no aparezcan en el material.
+que no aparezcan en el material. Adicionalmente recorre las categorías de OWASP API Security Top 10 que apliquen.
+Y finalmente cuando reportes las vulnerabilidades, indica cual fue la herramienta que la detectó (SAST o DAST).
 """
 
 # --- Nodo de informe: consolida y redacta --------------------------------------
 REPORT_PROMPT = """Redacta el informe de seguridad final. Combina lo que
-aportaron las herramientas (SAST y, si corrió, DAST) con tu interpretación.
+aportaron las herramientas (SAST y, si corrió, DAST) con tu interpretación. Adicionalmente,
+cuando reportes las vulnerabilidades, indica cual fue la herramienta que la detectó (SAST o DAST).
 
 Recuerda: las herramientas son la verdad; tú refuerzas, priorizas y recomiendas.
 Para cada vulnerabilidad indica: tipo (y CWE si aplica), severidad, ubicación
