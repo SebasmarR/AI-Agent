@@ -3,6 +3,7 @@ langchain-core
 langgraph
 langchain-google-genai
 langchain-ollama
+langchain-anthropic
 langsmith
 python-dotenv
 semgrep

@@ -17,6 +17,50 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "commands": [
+      {
+        "command": "apisec.chooseInlineFix",
+        "title": "API Security: Revisar sugerencia en código",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.previewChanges",
+        "title": "API Security: Ver cambios propuestos",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.nextProposal",
+        "title": "API Security: Ver siguiente archivo propuesto",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.acceptProposal",
+        "title": "API Security: Aceptar cambios propuestos",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.rejectProposal",
+        "title": "API Security: Rechazar propuesta",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.applyAndReview",
+        "title": "API Security: Aplicar cambios sugeridos",
+        "enablement": "false"
+      },
+      {
+        "command": "apisec.nextChange",
+        "title": "API Security: Ver siguiente cambio"
+      },
+      {
+        "command": "apisec.acceptAll",
+        "title": "API Security: Aceptar todos los cambios (guardar)"
+      },
+      {
+        "command": "apisec.rejectAll",
+        "title": "API Security: Rechazar todos los cambios"
+      }
+    ],
     "chatParticipants": [
       {
         "id": "rsagent.agent",

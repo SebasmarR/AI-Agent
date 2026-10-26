@@ -63,7 +63,7 @@ def _ask_dast_authorization(payload: dict) -> dict:
     openapi_path = input(
         "  URL/ruta del OpenAPI (opcional, enter para omitir): ").strip()
     choice = input(
-        "  ¿Autorizas ejecutar Schemathesis y Nuclei? [s/n]: ").strip().lower()
+        "  ¿Autorizas ejecutar Schemathesis y OWASP ZAP? [s/n]: ").strip().lower()
     authorized = choice in {"s", "si", "sí", "y", "yes"}
     return {"base_url": base_url, "openapi_path": openapi_path,
             "authorized": authorized}
@@ -79,12 +79,29 @@ def _interrupts(result) -> list:
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
+def _ask_folder_name(payload: dict) -> dict:
+    """Pide en consola el nombre de la carpeta del informe (HITL)."""
+    print("\n" + "=" * 70)
+    print("  NOMBRE DEL INFORME (Human-in-the-loop)")
+    print("=" * 70)
+    print(f"  {payload.get('message', '')}")
+    name = input("  Nombre de la carpeta: ").strip()
+    return {"folder_name": name}
+
+
 def _resume(graph, result, config):
-    """Atiende las interrupciones HITL en consola y reanuda el grafo."""
+    """Atiende las interrupciones HITL en consola y reanuda el grafo.
+
+    Según el tipo de interrupción, pide el nombre de la carpeta o los datos del
+    DAST (URL + autorización).
+    """
     while _interrupts(result):
         interrupt_obj = _interrupts(result)[0]
         payload = getattr(interrupt_obj, "value", {}) or {}
-        decision = _ask_dast_authorization(payload)
+        if payload.get("type") == "folder_name":
+            decision = _ask_folder_name(payload)
+        else:
+            decision = _ask_dast_authorization(payload)
         result = graph.invoke(Command(resume=decision), config=config)
     return result
 
@@ -118,6 +135,8 @@ def main():
         state = {"user_input": message}
         if scan_target is not None:
             state["project_path"] = str(scan_target)
+            # El informe se guarda dentro de la carpeta del proyecto analizado.
+            state["output_base"] = str(scan_target)
 
         try:
             result = graph.invoke(state, config=config)

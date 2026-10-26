@@ -10,3 +10,7 @@ __pycache__/
 /venv
 /vulnerable-api
 .env
+/DSW
+*.md
+*.txt
+/papers
