@@ -23,7 +23,7 @@ from langchain_core.utils.uuid import uuid7
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from graph import build_graph
+from agent.graph import build_graph
 from tools.file_loader import build_message
 
 load_dotenv()

@@ -16,10 +16,10 @@ interface Fix {
   severity: string;
   owasp: string;
   how_to_fix: string;
-  file: string;            // ruta RELATIVA a la raíz del proyecto
-  line: string;            // línea o rango "42-44" (orientativo)
-  current_code: string;    // fragmento actual a reemplazar
-  suggested_code: string;  // fragmento corregido
+  file: string;            
+  line: string;          
+  current_code: string;    
+  suggested_code: string;  
 }
 
 interface AnalyzeResponse {
@@ -51,6 +51,7 @@ let proposalFiles: vscode.Uri[] = [];
 let proposalFileIndex = 0;
 let proposalFixes: Fix[] = [];
 let proposalSessionActive = false;
+let proposalSessionFinalized = false;
 let inlineFix: { fix: Fix; uri: vscode.Uri; range: vscode.Range; replacement: string } | undefined;
 
 // Lee la URL del servidor desde la configuración de la extensión.
@@ -217,6 +218,18 @@ function clearIndividualProposal(): void {
   proposalFileIndex = 0;
 }
 
+// Limpia TODO el estado de la sesión de propuesta de una sola vez, para que no
+// queden cambios "fantasma" en la lista de pendientes tras aceptar o rechazar.
+function clearProposalState(): void {
+  proposalContents.clear();
+  proposalFiles = [];
+  proposalFileIndex = 0;
+  proposalFixes = [];
+  proposalSessionActive = false;
+  proposalSessionFinalized = true;
+  inlineFix = undefined;
+}
+
 async function closeProposalDiff(): Promise<void> {
   clearIndividualProposal();
   inlineFix = undefined;
@@ -274,7 +287,7 @@ async function showIndividualProposal(fix: Fix): Promise<boolean> {
 
 async function chooseInlineFix(): Promise<void> {
   if (proposalFixes.length === 0) {
-    vscode.window.showInformationMessage('Primero pulsa “Revisar sugerencia”.');
+    vscode.window.showInformationMessage('No hay cambios por revisar.');
     return;
   }
   // Bucle de revisión uno por uno: el usuario elige un cambio, ve su diff y
@@ -553,6 +566,7 @@ const handler: vscode.ChatRequestHandler = async (
     if (fixes.length > 0) {
       proposalFixes = fixes;
       proposalSessionActive = true;
+      proposalSessionFinalized = false;
       out += `\n\n## Cambios sugeridos (${fixes.length})\n`;
       out += 'Cada propuesta indica el archivo y la línea afectada. Pulsa ' +
         '**Ver cambios** para abrir un diff lado a lado con el código actual y el ' +
@@ -680,14 +694,14 @@ export function activate(context: vscode.ExtensionContext) {
       await showProposal(proposalFileIndex + 1);
     }),
     vscode.commands.registerCommand('apisec.chooseInlineFix', async (fixes: Fix[]) => {
-      if (!proposalSessionActive && fixes?.length) {
+      if (!proposalSessionActive && !proposalSessionFinalized && fixes?.length) {
         proposalFixes = fixes;
         proposalSessionActive = true;
       }
       await chooseInlineFix();
     }),
     vscode.commands.registerCommand('apisec.acceptProposal', async (fixes: Fix[]) => {
-      if (!proposalSessionActive && fixes?.length) {
+      if (!proposalSessionActive && !proposalSessionFinalized && fixes?.length) {
         proposalFixes = fixes;
         proposalSessionActive = true;
       }
@@ -697,16 +711,18 @@ export function activate(context: vscode.ExtensionContext) {
       }
       const { applied, skipped } = await applyAllFixes(proposalFixes);
       if (applied === 0) {
+        proposalFixes = skipped;
         vscode.window.showWarningMessage('No se pudieron aplicar los cambios propuestos.');
         return;
       }
-      proposalContents.clear();
-      proposalFiles = [];
-      proposalFixes = [];
-      proposalSessionActive = false;
-      inlineFix = undefined;
       const touchedCount = touchedFiles.length;
       const saved = await acceptAll();
+      // Los fixes que no se pudieron ubicar siguen pendientes; los aplicados
+      // dejan de aparecer aunque el botón original del chat conserve sus args.
+      proposalFixes = skipped;
+      if (proposalFixes.length === 0) {
+        clearProposalState();
+      }
       vscode.window.showInformationMessage(
         saved === touchedCount
           ? `Acepté y guardé ${saved} archivo(s) con ${applied} cambio(s).`
@@ -714,13 +730,18 @@ export function activate(context: vscode.ExtensionContext) {
       );
     }),
     vscode.commands.registerCommand('apisec.rejectProposal', async () => {
-      proposalContents.clear();
-      proposalFiles = [];
-      proposalFixes = [];
-      proposalSessionActive = false;
-      inlineFix = undefined;
+      // Si ya se habían aplicado cambios en archivos (p. ej. "Aceptar este" o
+      // "Aceptar todos" antes de rechazar), hay que REVERTIRLOS, no solo limpiar
+      // la lista de pendientes. rejectAll restaura los archivos a su original y
+      // limpia touchedFiles/originalSnapshots.
+      const reverted = await rejectAll();
+      clearProposalState();
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-      vscode.window.showInformationMessage('Propuesta descartada. No se modificó ningún archivo.');
+      vscode.window.showInformationMessage(
+        reverted > 0
+          ? `Propuesta descartada. Se revirtieron los cambios en ${reverted} archivo(s).`
+          : 'Propuesta descartada. No se modificó ningún archivo.'
+      );
     }),
     vscode.commands.registerCommand('apisec.applyAndReview', async (fixes: Fix[]) => {
       if (!fixes || fixes.length === 0) {
@@ -755,6 +776,7 @@ export function activate(context: vscode.ExtensionContext) {
     // Aceptar todo: guarda los archivos tocados.
     vscode.commands.registerCommand('apisec.acceptAll', async () => {
       const saved = await acceptAll();
+      clearProposalState();
       vscode.window.showInformationMessage(
         saved > 0 ? `Cambios guardados en ${saved} archivo(s).` : 'No había cambios sin guardar.'
       );
@@ -762,6 +784,7 @@ export function activate(context: vscode.ExtensionContext) {
     // Rechazar todo: restaura los archivos a su estado original.
     vscode.commands.registerCommand('apisec.rejectAll', async () => {
       const reverted = await rejectAll();
+      clearProposalState();
       vscode.window.showInformationMessage(
         reverted > 0 ? `Se revirtieron los cambios en ${reverted} archivo(s).` : 'No había cambios que revertir.'
       );

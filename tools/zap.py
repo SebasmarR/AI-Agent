@@ -102,6 +102,22 @@ def _rewrite_host(text: str) -> str:
             .replace("localhost", "host.docker.internal"))
 
 
+def _looks_like_openapi(text: str) -> bool:
+    """True si el texto es REALMENTE un OpenAPI/Swagger (no una colección de
+    Postman ni otro JSON/YAML). Requiere la clave de versión (openapi/swagger)
+    más `info` y `paths`. Evita el error de ZAP 'info.title is missing'."""
+    if not text:
+        return False
+    low = text.lower()
+    if "schema.getpostman.com" in low or '"_postman_id"' in low:
+        return False
+    has_version = ('"openapi"' in low or "openapi:" in low
+                   or '"swagger"' in low or "swagger:" in low)
+    has_info = '"info"' in low or "info:" in low
+    has_paths = '"paths"' in low or "paths:" in low
+    return has_version and has_info and has_paths
+
+
 def _load_spec_text(openapi_path: str, docker: str) -> str | None:
     """Devuelve el texto del OpenAPI, sea una URL o un archivo local.
 
@@ -205,9 +221,16 @@ def zap_dast_scan(target_url: str, openapi_path: str = "") -> str:
         # recoger el reporte generado.
         mount = f"{tmp_path}:/zap/wrk/:rw"
 
-        use_api_scan = bool(openapi_path) and (
-            openapi_path.startswith(("http://", "https://"))
-            or Path(openapi_path).is_file())
+        # Solo usamos api-scan si hay un OpenAPI y además es VÁLIDO. Si el spec
+        # no es un OpenAPI real (p. ej. una colección de Postman), api-scan falla
+        # con "info.title missing"; en ese caso usamos el baseline scan, que no
+        # necesita spec. Esta validación evita el error que rompía el DAST.
+        spec_text = None
+        use_api_scan = False
+        if openapi_path and (openapi_path.startswith(("http://", "https://"))
+                             or Path(openapi_path).is_file()):
+            spec_text = _load_spec_text(openapi_path, docker)
+            use_api_scan = _looks_like_openapi(spec_text or "")
 
         if use_api_scan:
             # El OpenAPI casi siempre trae el host embebido (servers/paths) como
@@ -218,59 +241,86 @@ def zap_dast_scan(target_url: str, openapi_path: str = "") -> str:
             # (3) además pasamos -O con el target real para forzar el host.
             spec_name = "openapi-spec"
             spec_local = tmp_path / spec_name
-            spec_text = _load_spec_text(openapi_path, docker)
-            if spec_text is None:
-                return _result(
-                    "error", target_url,
-                    f"No se pudo leer el OpenAPI en '{openapi_path}'.")
             spec_local.write_text(_rewrite_host(spec_text), encoding="utf-8")
 
-            cmd = [
-                docker, "run", "--rm", "--user", "root",
-                "--add-host", "host.docker.internal:host-gateway",
-                "-v", mount, ZAP_IMAGE,
-                "zap-api-scan.py", "-t", spec_name, "-f", "openapi",
-                "-O", container_target,
-                "-J", report_name, "-I",
-            ]
-        else:
-            cmd = [
-                docker, "run", "--rm", "--user", "root",
-                "--add-host", "host.docker.internal:host-gateway",
-                "-v", mount, ZAP_IMAGE,
-                "zap-baseline.py", "-t", container_target,
-                "-J", report_name, "-I",
-            ]
+        baseline_cmd = [
+            docker, "run", "--rm", "--user", "root",
+            "--add-host", "host.docker.internal:host-gateway",
+            "-v", mount, ZAP_IMAGE,
+            "zap-baseline.py", "-t", container_target,
+            "-J", report_name, "-I",
+        ]
+        api_scan_cmd = [
+            docker, "run", "--rm", "--user", "root",
+            "--add-host", "host.docker.internal:host-gateway",
+            "-v", mount, ZAP_IMAGE,
+            "zap-api-scan.py", "-t", "openapi-spec", "-f", "openapi",
+            "-O", container_target,
+            "-J", report_name, "-I",
+        ]
 
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace",
-                                  timeout=TIMEOUT, check=False,
-                                  env=_docker_env(docker))
-        except subprocess.TimeoutExpired:
+        def _run(cmd):
+            """Ejecuta ZAP y devuelve (report_path|None, proc|None, timeout?)."""
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace",
+                                      timeout=TIMEOUT, check=False,
+                                      env=_docker_env(docker))
+            except subprocess.TimeoutExpired:
+                return None, None, True
+            except OSError:
+                return None, None, False
+            # El reporte puede quedar con otro nombre/ruta dentro del volumen.
+            rp = tmp_path / report_name
+            if not rp.is_file():
+                found = sorted(tmp_path.rglob("*.json"))
+                rp = found[0] if found else None
+            return rp, proc, False
+
+        # 1) Intento principal: api-scan si hay spec válido; si no, baseline.
+        report_path, proc, timed_out = _run(api_scan_cmd if use_api_scan
+                                            else baseline_cmd)
+        if timed_out:
             return _result("timeout", target_url,
                            f"ZAP superó el límite de {TIMEOUT} segundos.")
-        except OSError as error:
-            return _result("error", target_url, f"No se pudo ejecutar ZAP: {error}")
 
-        # Los scripts de ZAP devuelven: 0 = sin fallos, 1 = hubo FAIL, 2 = solo
-        # WARN. En los tres casos el reporte JSON suele generarse. Un reporte
-        # ausente casi siempre es un problema de permisos/montaje del volumen en
-        # Windows (ZAP corre como usuario no-root y no puede escribir el tmp).
-        report_path = tmp_path / report_name
-        if not report_path.is_file():
-            # Fallback: ZAP pudo dejar el .json con otro nombre o ruta dentro del
-            # volumen montado; tomamos el primero que encontremos.
-            candidates = sorted(tmp_path.rglob("*.json"))
-            if candidates:
-                report_path = candidates[0]
+        # 2) Si el api-scan NO generó reporte (p. ej. el spec es válido para
+        #    Schemathesis pero ZAP lo rechaza por ser más estricto), reintentamos
+        #    con el baseline scan, que no necesita spec y siempre funciona contra
+        #    la URL en vivo. Así el DAST SIEMPRE da resultados si la API responde.
+        used_fallback = False
+        if use_api_scan and (report_path is None or not report_path.is_file()):
+            # Limpia cualquier .json parcial que haya quedado del api-scan.
+            for leftover in tmp_path.rglob("*.json"):
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+            report_path, proc, timed_out = _run(baseline_cmd)
+            used_fallback = True
+            if timed_out:
+                return _result("timeout", target_url,
+                               f"ZAP superó el límite de {TIMEOUT} segundos.")
 
-        if not report_path.is_file():
-            # Sin reporte: devolvemos el detalle real de ZAP (stdout/stderr) para
-            # poder diagnosticar, en vez de un mensaje genérico.
-            tail = _tail(proc.stderr) or _tail(proc.stdout) or "sin salida."
+        if report_path is None or not report_path.is_file():
+            tail = (_tail(proc.stderr) or _tail(proc.stdout)
+                    if proc else "") or "sin salida."
+            code = proc.returncode if proc else "?"
             return _result(
                 "error", target_url,
-                f"ZAP terminó (código {proc.returncode}) pero no generó el "
-                f"reporte JSON. Detalle de ZAP: {tail}")
-        return _parse_report(report_path, target_url)
+                f"ZAP terminó (código {code}) pero no generó el reporte JSON. "
+                f"Detalle de ZAP: {tail}")
+
+        parsed = _parse_report(report_path, target_url)
+        if used_fallback:
+            # Deja constancia de que se usó el baseline tras fallar el api-scan.
+            try:
+                data = json.loads(parsed)
+                base = data.get("reason", "")
+                data["reason"] = (
+                    "El OpenAPI no fue aceptado por ZAP (api-scan); se usó el "
+                    "baseline scan contra la URL. " + base).strip()
+                parsed = json.dumps(data, ensure_ascii=False, indent=2)
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return parsed

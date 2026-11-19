@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from fastapi import FastAPI
 
-from graph import build_graph
+from agent.graph import build_graph
 from tools.file_loader import build_message
 
 load_dotenv()

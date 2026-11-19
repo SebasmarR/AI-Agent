@@ -14,3 +14,5 @@ __pycache__/
 *.md
 *.txt
 /papers
+/apis_prueba
+/docs

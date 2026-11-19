@@ -76,7 +76,10 @@ vulnerabilidades por TU CUENTA, usando tu conocimiento (OWASP API Security Top
 este es tu propio razonamiento.
 
 Para cada vulnerabilidad que identifiques, da:
-- Tipo de vulnerabilidad (y CWE si aplica).
+- Tipo de vulnerabilidad.
+- Categoría OWASP API Security Top 10 (2023) que aplica.
+- CWE más específico (número y nombre, p. ej. "CWE-89 SQL Injection"). Indícalo
+  SIEMPRE que puedas justificarlo; es obligatorio para el informe final.
 - Ubicación aproximada (archivo, función o endpoint).
 - Severidad (crítica / alta / media / baja).
 - Por qué es un riesgo y una recomendación de corrección.
@@ -101,7 +104,20 @@ Tu tarea es CRUZAR las fuentes ("todo contra todo") y clasificar cada hallazgo:
 - SOLO EL AGENTE (LLM): lo encontró el agente pero ninguna herramienta. Puede ser
   un hallazgo valioso que las herramientas no cubren, o una sospecha a validar.
 - SOLO LAS HERRAMIENTAS: lo marcó Semgrep/Schemathesis/ZAP pero el agente no
-  lo mencionó. Son hallazgos objetivos que conviene incorporar.
+  lo mencionó. Son hallazgos objetivos que SIEMPRE debes incorporar a la tabla.
+
+MUY IMPORTANTE — NO IGNORES LOS HALLAZGOS DE LAS HERRAMIENTAS DINÁMICAS:
+Cada hallazgo REAL de Schemathesis y de ZAP debe convertirse en una fila de la
+tabla de vulnerabilidades (no solo quedar en la evidencia). En particular, los
+fallos de Schemathesis (campo `failures` del resumen) son hallazgos objetivos:
+- "Server error" / errores 5xx -> una vulnerabilidad de robustez / manejo de
+  errores (OWASP API 8 Security Misconfiguration), con severidad alta/crítica.
+- "Undocumented HTTP status code" / "Undocumented Content-Type" / "Invalid Allow
+  header" / "API rejected schema-compliant request" -> problemas de contrato
+  (OWASP API 9 Improper Inventory Management / API 8), severidad media.
+Incluye cada uno (puedes agrupar los del mismo tipo en una sola fila indicando
+los endpoints afectados) y marca la columna `Schemathesis` con ✓. Lo mismo con
+cada alerta de ZAP: cada alerta es una fila con ✓ en la columna `ZAP`.
 
 Debes redactar el informe SIGUIENDO EXACTAMENTE esta estructura en Markdown, de
 lo más general a lo más granular (no añadas secciones extra ni cambies el orden):
@@ -135,10 +151,10 @@ Unas cuantas frases con el panorama general (cuántas vulnerabilidades, lo más 
 
 ## Tabla de vulnerabilidades
 
-| # | Severidad | Vulnerabilidad | OWASP API | Semgrep | Schemathesis | ZAP | LLM | Mitigación | Referencia en código |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | 🔴 Crítica | SQL Injection | [OWASP API 2023 - Vulnerability 8 (Security Misconfiguration)](https://api-security.owasp.org/editions/2023/en/0xa8-security-misconfiguration/) | ✓ | | | ✓ | Usar consultas parametrizadas | `models/user.py:42` |
-| ... | ... | ... | ... | ... | ... | ... | ... | ... | ... |
+| # | Severidad | Vulnerabilidad | OWASP API | CWE | Semgrep | Schemathesis | ZAP | LLM | Mitigación | Referencia en código |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 🔴 Crítica | SQL Injection | [OWASP API 2023 - Vulnerability 8 (Security Misconfiguration)](https://api-security.owasp.org/editions/2023/en/0xa8-security-misconfiguration/) | [CWE-89 (SQL Injection)](https://cwe.mitre.org/data/definitions/89.html) | ✓ | | | ✓ | Usar consultas parametrizadas | `models/user.py:42` |
+| ... | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... |
 
 Reglas de la tabla:
 - Hay UNA columna por herramienta/fuente: `Semgrep`, `Schemathesis`, `ZAP`, `LLM`.
@@ -156,8 +172,32 @@ Reglas de la tabla:
       https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/
     - API8 Security Misconfiguration →
       https://api-security.owasp.org/editions/2023/en/0xa8-security-misconfiguration/
+- La columna "CWE" es OBLIGATORIA: para CADA vulnerabilidad indica la debilidad
+  CWE más específica que le corresponda (Common Weakness Enumeration). Escríbela
+  como "CWE-N (Nombre corto de la categoría)" y conviértela en un ENLACE Markdown
+  a la definición oficial de MITRE, con esta forma de URL:
+  `https://cwe.mitre.org/data/definitions/N.html` donde N es el número del CWE
+  (sin ceros a la izquierda ni el prefijo "CWE-"). Ejemplos:
+    - SQL Injection → [CWE-89 (SQL Injection)](https://cwe.mitre.org/data/definitions/89.html)
+    - OS Command Injection → [CWE-78 (OS Command Injection)](https://cwe.mitre.org/data/definitions/78.html)
+    - Broken Object Level Authorization / IDOR → [CWE-639 (Authorization Bypass Through User-Controlled Key)](https://cwe.mitre.org/data/definitions/639.html)
+    - Mass Assignment → [CWE-915 (Improperly Controlled Modification of Dynamically-Determined Object Attributes)](https://cwe.mitre.org/data/definitions/915.html)
+    - Hardcoded Secret / Credentials → [CWE-798 (Use of Hard-coded Credentials)](https://cwe.mitre.org/data/definitions/798.html)
+    - Sensitive Data Exposure → [CWE-200 (Exposure of Sensitive Information to an Unauthorized Actor)](https://cwe.mitre.org/data/definitions/200.html)
+    - Missing/weak authentication → [CWE-287 (Improper Authentication)](https://cwe.mitre.org/data/definitions/287.html)
+    - Weak/None JWT signature verification → [CWE-347 (Improper Verification of Cryptographic Signature)](https://cwe.mitre.org/data/definitions/347.html)
+    - Server-Side Request Forgery → [CWE-918 (Server-Side Request Forgery)](https://cwe.mitre.org/data/definitions/918.html)
+    - Path Traversal → [CWE-22 (Improper Limitation of a Pathname to a Restricted Directory)](https://cwe.mitre.org/data/definitions/22.html)
+    - ReDoS → [CWE-1333 (Inefficient Regular Expression Complexity)](https://cwe.mitre.org/data/definitions/1333.html)
+    - Security misconfiguration / missing headers → [CWE-16 (Configuration)](https://cwe.mitre.org/data/definitions/16.html)
+    - Server errors 5xx / improper error handling → [CWE-755 (Improper Handling of Exceptional Conditions)](https://cwe.mitre.org/data/definitions/755.html)
+  Elige SIEMPRE el CWE más preciso que puedas justificar; no inventes números.
 - La "Referencia en código" es archivo:línea o el endpoint afectado.
 - Mantén la celda de Mitigación corta (una línea); el detalle va abajo.
+- La tabla DEBE incluir filas provenientes de Schemathesis y de ZAP cuando esas
+  herramientas reportaron hallazgos; no dejes sus columnas en blanco en todas
+  las filas si tuvieron resultados. Si Schemathesis reportó N fallos de
+  contrato, deben reflejarse como al menos una fila con ✓ en Schemathesis.
 
 ## Detalle por vulnerabilidad
 
@@ -167,6 +207,8 @@ nivel 4 (####) y una lista. El informe se muestra directamente en un chat y debe
 #### 1. SQL Injection (🔴 Crítica) — OWASP API 2023 - Vulnerability 8 (Security Misconfiguration)
 
 - **Detectado por:** Semgrep + Razonamiento LLM
+- **OWASP API:** [OWASP API 2023 - Vulnerability 8 (Security Misconfiguration)](https://api-security.owasp.org/editions/2023/en/0xa8-security-misconfiguration/)
+- **CWE:** [CWE-89 (SQL Injection)](https://cwe.mitre.org/data/definitions/89.html)
 - **Ubicación:** `models/user.py:42` (función get_user)
 - **Riesgo:** por qué es peligroso, en 1-2 frases.
 - **Mitigación:** la corrección concreta recomendada.
@@ -210,10 +252,10 @@ Se te entrega (1) el informe de vulnerabilidades consolidado y (2) el código
 fuente relevante del proyecto.
 
 REGLA PRINCIPAL — SIEMPRE BRINDA UNA SOLUCIÓN (OBLIGATORIO):
-Genera UNA entrada por CADA vulnerabilidad del informe. NUNCA existe la opción de
-"no hay solución": SIEMPRE debes proponer al menos una guía o un cambio de código.
-Analiza las alternativas, elige la más segura y práctica, y ofrece
-un cambio de código que la remedie en un escenario real, con su justificación.
+Genera UNA entrada por CADA vulnerabilidad del informe. SIEMPRE debes proponer 
+al menos una guía o un cambio de código. Analiza las alternativas, elige la más
+segura y práctica, y ofrece un cambio de código que la remedie en un escenario 
+real, con su justificación.
 
 
 SIEMPRE INDICA DÓNDE (OBLIGATORIO):

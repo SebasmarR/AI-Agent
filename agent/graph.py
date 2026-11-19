@@ -48,7 +48,7 @@ from tools.reporting import (new_run_dir, write_fixes_report,
                              write_markdown_report, write_tool_report)
 from tools.zap import zap_dast_scan
 from tools.file_loader import build_message
-from prompts import nodes as P
+from agent import nodes as P
 import json
 import logging
 import os
@@ -103,10 +103,34 @@ def _parse(raw: str) -> dict:
 
 
 def _llm():
-    """Modelo para los nodos que redactan texto (import perezoso)."""
+    """Modelo para los nodos que redactan texto (import perezoso).
+
+    El modelo se elige con AGENT_MODEL en formato "<proveedor>:<modelo>" (por
+    defecto Gemini vía GEMINI_MODEL). Proveedores soportados:
+      - google / gemini   : ChatGoogleGenerativeAI (GOOGLE_API_KEY)
+      - anthropic / claude: ChatAnthropic          (ANTHROPIC_API_KEY)
+      - openrouter        : ChatOpenRouter          (OPENROUTER_API_KEY)
+    Se deja GEMINI_MODEL como compatibilidad hacia atrás si no se define
+    AGENT_MODEL. OpenRouter da acceso a los modelos nuevos (p. ej.
+    "openrouter:anthropic/claude-opus-5.5", "openrouter:openai/gpt-6-astra",
+    "openrouter:google/gemini-4-argon").
+    """
+    spec = os.getenv("AGENT_MODEL", "").strip()
+    if not spec:
+        gemini = os.getenv("GEMINI_MODEL", "").strip(
+        ) or "gemini-3.5-flash-lite"
+        spec = f"google:{gemini}"
+    provider, _, model = spec.partition(":")
+    provider = provider.strip().lower()
+    model = model.strip()
+    if provider in ("anthropic", "claude"):
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(model=model, temperature=0)
+    if provider in ("openrouter", "or"):
+        from langchain_openrouter import ChatOpenRouter
+        return ChatOpenRouter(model=model, temperature=0)
     from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(
-        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    return ChatGoogleGenerativeAI(model=model or "gemini-3.5-flash-lite")
 
 
 def _say(system_prompt: str, user_content: str) -> str:
@@ -262,7 +286,7 @@ def sast_node(state: AgentState) -> AgentState:
     base_url = state.get("base_url", "")
     run_full = bool(state.get("run_authorized") and base_url)
     openapi_path = state.get("openapi_path", "") or (
-        _find_local_openapi(project) if run_full else "")
+        _resolve_openapi(base_url, project) if run_full else "")
 
     results = dict(state.get("results", {}))
     run_dir = state.get("run_dir") or str(new_run_dir())
@@ -349,6 +373,71 @@ _OPENAPI_FILE_NAMES = (
     "openapi3.yml", "openapi3.yaml", "swagger.json", "swagger.yaml", "swagger.yml",
 )
 
+# Rutas donde los frameworks suelen SERVIR el OpenAPI de una API en ejecución.
+_OPENAPI_URL_PATHS = (
+    "/openapi.json", "/openapi.yaml", "/openapi",
+    "/swagger.json", "/swagger.yaml", "/swagger/v1/swagger.json",
+    "/v3/api-docs", "/v3/api-docs.yaml", "/api-docs", "/api/openapi.json",
+    "/docs/openapi.json", "/swagger/doc.json", "/api/v1/openapi.json",
+)
+
+
+def _looks_like_openapi(text: str) -> bool:
+    """Decide si un texto es REALMENTE una especificación OpenAPI/Swagger.
+
+    Evita falsos positivos como las colecciones de Postman (que contienen la
+    palabra "swagger" pero no son un OpenAPI: no tienen `openapi:`/`swagger:` de
+    versión ni la combinación `info` + `paths`). ZAP falla con esos archivos
+    ("attribute info.title is missing").
+    """
+    if not text:
+        return False
+    low = text.lower()
+    # Las colecciones de Postman tienen este esquema: descartarlas de una.
+    if "schema.getpostman.com" in low or '"_postman_id"' in low:
+        return False
+    has_version = ('"openapi"' in low or "openapi:" in low
+                   or '"swagger"' in low or "swagger:" in low)
+    has_info = '"info"' in low or "info:" in low
+    has_paths = '"paths"' in low or "paths:" in low
+    return has_version and has_info and has_paths
+
+
+def _discover_openapi_from_url(base_url: str) -> str:
+    """Intenta OBTENER el OpenAPI desde la API en ejecución probando rutas
+    típicas. Devuelve la URL que sí responde un OpenAPI válido, o "".
+
+    Esto es lo más fiable: el spec que sirve la propia API siempre es válido y
+    está al día, a diferencia de adivinar un archivo del repositorio.
+    """
+    if not base_url:
+        return ""
+    import urllib.request
+    base = base_url.rstrip("/")
+    for path in _OPENAPI_URL_PATHS:
+        url = base + path
+        try:
+            with urllib.request.urlopen(url, timeout=6) as resp:
+                if resp.status != 200:
+                    continue
+                body = resp.read(200_000).decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        if _looks_like_openapi(body):
+            return url
+    return ""
+
+
+def _resolve_openapi(base_url: str, project_path: str) -> str:
+    """Resuelve la mejor fuente de OpenAPI para el DAST, en orden de fiabilidad:
+    1) el que sirve la API en vivo (rutas típicas), 2) un archivo del proyecto
+    que REALMENTE sea un OpenAPI (validado). Devuelve "" si no hay ninguno bueno,
+    para que ZAP haga un baseline scan en vez de fallar con un spec inválido."""
+    from_url = _discover_openapi_from_url(base_url)
+    if from_url:
+        return from_url
+    return _find_local_openapi(project_path)
+
 
 def _find_local_openapi(project_path: str) -> str:
     """Busca un archivo OpenAPI dentro del proyecto y devuelve su ruta.
@@ -374,27 +463,35 @@ def _find_local_openapi(project_path: str) -> str:
         if p.is_file() and not any(part in ignore for part in p.parts)
     ]
 
-    # 1) Nombres de archivo típicos (openapi.yaml, swagger.json, openapi3.yml...).
-    for p in candidates:
-        if p.name.lower() in _OPENAPI_FILE_NAMES:
-            return str(p)
-
-    # 2) Cualquier .yaml/.yml/.json dentro de una carpeta de specs (p. ej.
-    #    vulnerable-api/openapi/vAPI.yaml).
-    for p in candidates:
-        if p.suffix.lower() in spec_exts and any(
-                part.lower() in spec_dirs for part in p.parts):
-            return str(p)
-
-    # 3) Último recurso: un archivo cuyo contenido declare openapi/swagger.
-    for p in candidates:
+    def _is_valid_openapi_file(p: Path) -> bool:
+        """Lee el archivo y confirma que su contenido es un OpenAPI real."""
         if p.suffix.lower() not in spec_exts:
-            continue
+            return False
         try:
-            head = p.read_text(encoding="utf-8", errors="ignore")[:500].lower()
+            # Con leer el inicio basta para ver openapi/swagger + info + paths.
+            text = p.read_text(encoding="utf-8", errors="ignore")[:20_000]
         except OSError:
-            continue
-        if "openapi" in head or "swagger" in head:
+            return False
+        return _looks_like_openapi(text)
+
+    # 1) Nombres de archivo típicos (openapi.yaml, swagger.json, openapi3.yml...),
+    #    pero SOLO si su contenido es realmente un OpenAPI válido.
+    for p in candidates:
+        if p.name.lower() in _OPENAPI_FILE_NAMES and _is_valid_openapi_file(p):
+            return str(p)
+
+    # 2) Cualquier .yaml/.yml/.json dentro de una carpeta de specs que SEA un
+    #    OpenAPI válido (así se descartan colecciones de Postman, p. ej.
+    #    DVAPI/src/swagger/DVAPI.postman_collection.json).
+    for p in candidates:
+        if (any(part.lower() in spec_dirs for part in p.parts)
+                and _is_valid_openapi_file(p)):
+            return str(p)
+
+    # 3) Último recurso: cualquier archivo del proyecto cuyo contenido sea un
+    #    OpenAPI válido, esté donde esté.
+    for p in candidates:
+        if _is_valid_openapi_file(p):
             return str(p)
 
     return ""
@@ -412,10 +509,12 @@ def dast_run_node(state: AgentState) -> AgentState:
     run_dir = state.get("run_dir") or str(new_run_dir())
     results = dict(state.get("results", {}))
 
-    # Si el usuario no dio una URL de OpenAPI, intentamos con el archivo local
-    # del proyecto (VAmPI, por ejemplo, trae openapi_specs/openapi3.yml).
+    # Si el usuario no dio una URL de OpenAPI, la resolvemos: primero desde la
+    # API en vivo (rutas típicas como /openapi.json), y si no, desde un archivo
+    # del proyecto que REALMENTE sea un OpenAPI válido.
     if not openapi_path:
-        openapi_path = _find_local_openapi(
+        openapi_path = _resolve_openapi(
+            base_url,
             state.get("project_path") or state.get("user_input", ""))
 
     def _timed(fn):
