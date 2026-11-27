@@ -56,7 +56,7 @@ def write_tool_report(run_dir: Path, tool_name: str, data) -> Path:
         except json.JSONDecodeError:
             data = {"raw": data}
 
-    run_dir = Path(run_dir)   # el estado del grafo lo guarda como str
+    run_dir = Path(run_dir)
     path = run_dir / f"{tool_name}.json"
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                     encoding="utf-8")
@@ -153,9 +153,8 @@ def _semgrep_line(f: dict) -> str:
     etc.). Aquí extraemos solo lo útil: regla, archivo:línea y severidad.
     """
     check_id = f.get("check_id") or f.get("name") or "regla"
-    # El nombre de la regla suele ser larguísimo (p. ej.
-    # "python.flask.security.audit.hardcoded-config..."). Nos quedamos con la
-    # última parte, que es la legible.
+    # El nombre de la regla suele ser larguísimo; nos quedamos con la última
+    # parte, que es la legible.
     short_rule = str(check_id).split(".")[-1].replace("-", " ")
 
     extra = f.get("extra", {}) if isinstance(f.get("extra"), dict) else {}
@@ -168,7 +167,6 @@ def _semgrep_line(f: dict) -> str:
     start = f.get("start", {})
     if isinstance(start, dict) and start.get("line"):
         line = f":{start['line']}"
-    # Ruta corta: solo el nombre de archivo + línea.
     loc = (Path(path).name + line) if path else ""
 
     out = f"`{short_rule}`"
@@ -242,18 +240,15 @@ def write_markdown_report(run_dir, results: dict, llm_reasoning: str,
         t = " · ".join(f"{k}: {v}s" for k, v in timings.items())
         parts.append(f"_Tiempos:_ {t}\n")
 
-    # 1) Índice de navegación (anclas).
     parts.append("## Índice\n")
     parts.append(
         "- [Informe consolidado](#informe-consolidado)\n"
         "- [Evidencia por herramienta](#evidencia-por-herramienta)\n")
 
-    # 2) Informe consolidado (el LLM ya lo trae con resumen + métricas + tabla).
     parts.append('\n<a id="informe-consolidado"></a>\n')
     parts.append("# Informe consolidado\n")
     parts.append((comparison or "_No disponible._") + "\n")
 
-    # 3) Evidencia cruda por herramienta, colapsable.
     parts.append('\n<a id="evidencia-por-herramienta"></a>\n')
     parts.append("# Evidencia por herramienta\n")
     parts.append(

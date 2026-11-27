@@ -73,25 +73,22 @@ warnings.filterwarnings("ignore", message=".*automatic function calling.*")
 # Estado compartido del grafo
 # ---------------------------------------------------------------------------
 class AgentState(TypedDict, total=False):
-    user_input: str          # mensaje del usuario
-    project_path: str        # ruta local del proyecto (para SAST)
-    # carpeta base donde guardar el output (workspace del usuario)
+    user_input: str
+    project_path: str
     output_base: str
-    folder_name: str         # nombre de la carpeta de salida (lo pide el HITL)
+    folder_name: str
     intent: str              # etiqueta del router: conceptual/sast/dast/offtopic
     explicit_command: bool   # True si el usuario pidió el análisis con /sast o /full
-    base_url: str            # URL de la API ya desplegada por el desarrollador
-    openapi_path: str        # OpenAPI que da el desarrollador
-    run_authorized: bool     # el usuario autorizó el DAST
+    base_url: str
+    openapi_path: str
+    run_authorized: bool
     # resultados por herramienta {semgrep, schemathesis, zap}
     results: dict
     llm_findings: str        # hallazgos del propio agente (razonamiento LLM)
-    run_dir: str             # carpeta de salida de esta ejecución
-    answer: str              # respuesta final para el usuario
-    timings: dict            # tiempos por nodo/herramienta
-    # cambios estructurados (para aplicar en el editor con do/undo)
-    fixes: list
-    # guía de remediación en Markdown (fase propositiva)
+    run_dir: str
+    answer: str
+    timings: dict
+    fixes: list              # cambios estructurados (para aplicar con do/undo)
     fixes_md: str
 
 
@@ -160,21 +157,19 @@ def router_node(state: AgentState) -> AgentState:
     text = state.get("user_input", "")
     lowered = text.lower()
 
-    # 1) Comandos explícitos. 'explicit_command' marca que el usuario PIDIÓ el
-    #    análisis a propósito (y por tanto se le puede preguntar carpeta/URL).
+    # 'explicit_command' marca que el usuario PIDIÓ el análisis a propósito (y
+    # por tanto se le puede preguntar carpeta/URL).
     if "/sast" in lowered:
         return {"intent": "sast_only", "explicit_command": True}
     if "/full" in lowered:
         return {"intent": "security", "explicit_command": True}
 
-    # 2) Si no hay comando, clasifica el LLM.
     label = _say(P.ROUTER_PROMPT, text).lower()
     if "conceptual" in label:
         return {"intent": "conceptual", "explicit_command": False}
     if "offtopic" in label:
         return {"intent": "offtopic", "explicit_command": False}
-    # Pedido de seguridad SIN comando: no analizamos a medias en silencio;
-    # guiamos al usuario para que use /sast o /full.
+    # Pedido de seguridad SIN comando: guiamos al usuario para que use /sast o /full.
     return {"intent": "guide", "explicit_command": False}
 
 
@@ -224,8 +219,7 @@ def setup_node(state: AgentState) -> AgentState:
     """
     folder_name = state.get("folder_name", "")
     # Solo preguntamos el nombre si el usuario pidió el análisis EXPLÍCITAMENTE
-    # (/sast o /full) y no lo mandó ya. Para análisis inferidos sin comando, se
-    # usa un nombre por defecto (timestamp) sin molestar con una pregunta.
+    # (/sast o /full) y no lo mandó ya; si no, se usa un timestamp por defecto.
     if not folder_name and state.get("explicit_command"):
         payload = interrupt({
             "type": "folder_name",
@@ -273,16 +267,14 @@ def sast_node(state: AgentState) -> AgentState:
     start = time.perf_counter()
     project = state.get("project_path") or state.get("user_input", "")
 
-    # Material de código para el razonamiento del agente.
     if project and Path(project).exists():
         code, _ = build_message(project)
     else:
         code = state.get("user_input", "")
 
     # Si YA tenemos la URL de la API y autorización desde el inicio (caso típico
-    # de /full en VS Code, donde la URL se pide antes de arrancar), corremos TODO
-    # en paralelo: Semgrep ‖ razonamiento LLM ‖ Schemathesis ‖ ZAP. Así el
-    # tiempo total es ~el de la herramienta más lenta, no la suma de fases.
+    # de /full en VS Code), corremos TODO en paralelo: Semgrep ‖ razonamiento
+    # LLM ‖ Schemathesis ‖ ZAP, así el total es ~la herramienta más lenta.
     base_url = state.get("base_url", "")
     run_full = bool(state.get("run_authorized") and base_url)
     openapi_path = state.get("openapi_path", "") or (
@@ -291,8 +283,7 @@ def sast_node(state: AgentState) -> AgentState:
     results = dict(state.get("results", {}))
     run_dir = state.get("run_dir") or str(new_run_dir())
 
-    # Mide el tiempo de CADA herramienta por separado (aunque corran en
-    # paralelo), para mostrarlo en el chat/informe.
+    # Mide el tiempo de CADA herramienta por separado aunque corran en paralelo.
     def _timed(fn):
         t0 = time.perf_counter()
         value = fn()
@@ -301,7 +292,6 @@ def sast_node(state: AgentState) -> AgentState:
     tool_times: dict = {}
     llm_findings = ""
     with ThreadPoolExecutor(max_workers=4) as pool:
-        # Cada tarea se identifica con una etiqueta para saber qué terminó.
         tareas = {
             pool.submit(lambda: _timed(lambda: _parse(
                 semgrep_scan.invoke({"target_path": project})))): "semgrep",
@@ -317,8 +307,7 @@ def sast_node(state: AgentState) -> AgentState:
                 zap_dast_scan.invoke(
                     {"target_url": base_url, "openapi_path": openapi_path}))))] = "zap"
 
-        # as_completed entrega cada future EN CUANTO termina: así el JSON de cada
-        # herramienta se escribe apenas acaba, sin esperar a las demás.
+        # as_completed escribe el JSON de cada herramienta apenas acaba.
         for future in as_completed(tareas):
             nombre = tareas[future]
             value, elapsed = future.result()
@@ -333,7 +322,7 @@ def sast_node(state: AgentState) -> AgentState:
                 write_tool_report(run_dir, nombre, value)
 
     timings = dict(state.get("timings", {}))
-    timings.update(tool_times)                      # tiempo por herramienta
+    timings.update(tool_times)
     timings["total_analisis"] = round(time.perf_counter() - start, 1)
     return {"results": results, "llm_findings": llm_findings,
             "run_dir": run_dir, "timings": timings}
@@ -357,7 +346,6 @@ def dast_ask_node(state: AgentState) -> AgentState:
         "needs": ["base_url", "openapi_path", "authorization"],
     })
 
-    # payload es lo que entrega el humano al reanudar.
     if isinstance(payload, dict):
         return {
             "base_url": payload.get("base_url", ""),
@@ -509,9 +497,6 @@ def dast_run_node(state: AgentState) -> AgentState:
     run_dir = state.get("run_dir") or str(new_run_dir())
     results = dict(state.get("results", {}))
 
-    # Si el usuario no dio una URL de OpenAPI, la resolvemos: primero desde la
-    # API en vivo (rutas típicas como /openapi.json), y si no, desde un archivo
-    # del proyecto que REALMENTE sea un OpenAPI válido.
     if not openapi_path:
         openapi_path = _resolve_openapi(
             base_url,
@@ -530,7 +515,6 @@ def dast_run_node(state: AgentState) -> AgentState:
             pool.submit(lambda: _timed(lambda: _parse(zap_dast_scan.invoke(
                 {"target_url": base_url, "openapi_path": openapi_path})))): "zap",
         }
-        # Cada herramienta escribe su JSON apenas termina (orden de finalización).
         for future in as_completed(tareas):
             nombre = tareas[future]
             value, elapsed = future.result()
@@ -554,7 +538,6 @@ def report_node(state: AgentState) -> AgentState:
     ran_dast = "schemathesis" in results
     llm_findings = state.get("llm_findings", "")
 
-    # Material para la comparación: lo del agente + lo de las herramientas.
     material = (
         "=== (A) RAZONAMIENTO DEL AGENTE (LLM) ===\n"
         f"{llm_findings or 'No disponible.'}\n\n"
@@ -582,7 +565,6 @@ def report_node(state: AgentState) -> AgentState:
     run_dir = state.get("run_dir")
     if run_dir:
         timings = state.get("timings", {})
-        # Único artefacto en output/: el informe Markdown por secciones.
         write_markdown_report(run_dir, results, llm_findings, answer, timings)
 
     return {"answer": answer}
@@ -601,7 +583,6 @@ def propose_fixes_node(state: AgentState) -> AgentState:
     project = state.get("project_path", "")
     run_dir = state.get("run_dir")
 
-    # Sin informe no hay de dónde proponer; salimos limpio.
     if not answer:
         return {"fixes_md": ""}
 
@@ -621,9 +602,8 @@ def propose_fixes_node(state: AgentState) -> AgentState:
     data = _parse_json_loose(raw)
     fixes = data.get("fixes") or [] if isinstance(data, dict) else []
 
-    # De los fixes estructurados generamos la guía legible (fixes.md) y, al
-    # mismo tiempo, los devolvemos para que la extensión pueda aplicarlos en el
-    # editor con do/undo.
+    # De los fixes estructurados generamos la guía legible (fixes.md) y los
+    # devolvemos para que la extensión los aplique en el editor con do/undo.
     fixes_md = ""
     if run_dir:
         fixes_md = str(write_fixes_report(run_dir, fixes).get("text", ""))
@@ -662,15 +642,12 @@ def build_graph(checkpointer=None):
     g.add_node("router", router_node)
     g.add_node("conceptual", conceptual_node)
     g.add_node("offtopic", offtopic_node)
-    # guía cuando piden análisis sin comando
     g.add_node("guide", guide_node)
-    g.add_node("setup", setup_node)     # HITL: nombre de la carpeta de salida
-    # El nodo "sast" corre Semgrep ‖ razonamiento del agente EN PARALELO.
+    g.add_node("setup", setup_node)
     g.add_node("sast", sast_node)
     g.add_node("dast_ask", dast_ask_node)
     g.add_node("dast_run", dast_run_node)
-    g.add_node("report", report_node)   # nodo de comparación + informe final
-    # Fase propositiva (reflex): propone parches de código sobre los hallazgos.
+    g.add_node("report", report_node)
     g.add_node("propose_fixes", propose_fixes_node)
 
     g.add_edge(START, "router")
@@ -680,18 +657,12 @@ def build_graph(checkpointer=None):
         "offtopic": "offtopic",
         "guide": "guide",
     })
-    g.add_edge("setup", "sast")   # tras elegir carpeta, arranca el análisis
+    g.add_edge("setup", "sast")
 
-    # Análisis estático (Semgrep ‖ razonamiento LLM) primero. Luego:
-    #   - modo /sast (solo estático) -> comparación
-    #   - modo completo -> dast_ask (HITL: ¿API encendida?)
     g.add_conditional_edges("sast", route_after_sast, {
         "dast_ask": "dast_ask",
         "report": "report",
     })
-    # Tras el HITL:
-    #   - autorizó y dio URL -> dast_run -> comparación
-    #   - no -> comparación (solo con el análisis estático)
     g.add_conditional_edges("dast_ask", route_after_ask, {
         "dast_run": "dast_run",
         "report": "report",

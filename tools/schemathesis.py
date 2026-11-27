@@ -65,7 +65,6 @@ def _summarize_report(report: dict) -> dict:
     """
     summary: dict = {}
 
-    # Estadísticas de operaciones (total/probadas/errores) y casos generados.
     operations = report.get("operations")
     if isinstance(operations, dict):
         summary["operations"] = {
@@ -106,7 +105,7 @@ def _summarize_report(report: dict) -> dict:
         })
     summary["failures"] = failures
 
-    # Errores de ejecución (p. ej. de conexión) reportados aparte de los fallos.
+    # Errores de ejecución (p. ej. de conexión), aparte de los fallos.
     errors = []
     for item in report.get("errors", []) or []:
         if isinstance(item, dict):

@@ -16,10 +16,10 @@ interface Fix {
   severity: string;
   owasp: string;
   how_to_fix: string;
-  file: string;            
-  line: string;          
-  current_code: string;    
-  suggested_code: string;  
+  file: string;
+  line: string;
+  current_code: string;
+  suggested_code: string;
 }
 
 interface AnalyzeResponse {
@@ -28,20 +28,16 @@ interface AnalyzeResponse {
   run_dir: string;
   timings: Record<string, number>;
   needs_api_url: boolean;
-  fixes: Fix[];       // cambios estructurados (para aplicar con do/undo)
-  fixes_md: string;   // guía de remediación en Markdown (queda en fixes.md)
+  fixes: Fix[];
+  fixes_md: string;
 }
 
-// ---------------------------------------------------------------------------
-// Estado de la sesión de cambios aplicados (para el flujo tipo Copilot)
-// ---------------------------------------------------------------------------
+// Estado de la sesión de cambios aplicados (flujo tipo Copilot).
 // Snapshot del contenido ORIGINAL (en disco) de cada archivo tocado, para que el
 // QuickDiffProvider pinte el gutter verde/rojo comparando contra este original.
 const originalSnapshots = new Map<string, string>();   // uri.toString() -> texto
-// Lista de archivos tocados en el último "Aplicar", para navegar entre ellos.
 let touchedFiles: vscode.Uri[] = [];
 let currentFileIndex = 0;
-// SourceControl + provider (se crean una vez en activate).
 let quickDiffSC: vscode.SourceControl | undefined;
 
 const ORIGINAL_SCHEME = 'apisec-original';
@@ -54,7 +50,6 @@ let proposalSessionActive = false;
 let proposalSessionFinalized = false;
 let inlineFix: { fix: Fix; uri: vscode.Uri; range: vscode.Range; replacement: string } | undefined;
 
-// Lee la URL del servidor desde la configuración de la extensión.
 function serverUrl(): string {
   return vscode.workspace
     .getConfiguration('apisec')
@@ -67,7 +62,6 @@ function workspacePath(): string {
   return folders && folders.length > 0 ? folders[0].uri.fsPath : '';
 }
 
-// Llama al endpoint /analyze del servidor Python.
 async function callAgent(body: Record<string, unknown>): Promise<AnalyzeResponse> {
   const response = await fetch(`${serverUrl()}/analyze`, {
     method: 'POST',
@@ -92,7 +86,7 @@ function sanitizeForChat(md: string): string {
     .trim();
 }
 
-// Resuelve la ruta ABSOLUTA de un fix (relativa al workspace) a un Uri.
+// Resuelve la ruta de un fix (relativa al workspace) a un Uri.
 function resolveFixUri(fix: Fix): vscode.Uri | undefined {
   const root = workspacePath();
   if (!root || !fix.file) {
@@ -129,7 +123,7 @@ function computeRange(doc: vscode.TextDocument, fix: Fix): vscode.Range | undefi
   return undefined;
 }
 
-// Calcula el texto que reemplazará el rango, conservando la indentación del archivo.
+// Calcula el reemplazo conservando la indentación del archivo.
 function replacementForFix(doc: vscode.TextDocument, fix: Fix, range: vscode.Range): string {
   const baseIndent = doc.lineAt(range.start.line).text.match(/^\s*/)?.[0] ?? '';
   const suggested = (fix.suggested_code ?? '').replace(/\r\n/g, '\n');
@@ -139,7 +133,6 @@ function replacementForFix(doc: vscode.TextDocument, fix: Fix, range: vscode.Ran
     .join('\n');
 }
 
-// Aplica UN fix dentro de un WorkspaceEdit ya existente.
 function stageFixEdit(doc: vscode.TextDocument, fix: Fix, edit: vscode.WorkspaceEdit): boolean {
   const range = computeRange(doc, fix);
   if (!range) {
@@ -150,7 +143,7 @@ function stageFixEdit(doc: vscode.TextDocument, fix: Fix, edit: vscode.Workspace
   return true;
 }
 
-// Genera una versión en memoria con todos los fixes de un archivo, sin tocarlo.
+// Genera una versión en memoria con los fixes de un archivo, sin tocarlo.
 function buildProposal(doc: vscode.TextDocument, fixes: Fix[]): { text: string; skipped: Fix[] } {
   const replacements: { start: number; end: number; text: string; fix: Fix }[] = [];
   const skipped: Fix[] = [];
@@ -218,8 +211,8 @@ function clearIndividualProposal(): void {
   proposalFileIndex = 0;
 }
 
-// Limpia TODO el estado de la sesión de propuesta de una sola vez, para que no
-// queden cambios "fantasma" en la lista de pendientes tras aceptar o rechazar.
+// Limpia TODO el estado de la propuesta para no dejar cambios "fantasma" en la
+// lista de pendientes tras aceptar o rechazar.
 function clearProposalState(): void {
   proposalContents.clear();
   proposalFiles = [];
@@ -290,9 +283,8 @@ async function chooseInlineFix(): Promise<void> {
     vscode.window.showInformationMessage('No hay cambios por revisar.');
     return;
   }
-  // Bucle de revisión uno por uno: el usuario elige un cambio, ve su diff y
-  // decide aceptarlo (se aplica y guarda) o rechazarlo (se descarta). Sigue
-  // hasta que no queden cambios o cierre el selector.
+  // Revisión uno por uno: el usuario elige un cambio, ve su diff y lo acepta
+  // (se aplica y guarda) o lo rechaza (se descarta).
   // eslint-disable-next-line no-constant-condition
   while (proposalFixes.length > 0) {
     const selected = await vscode.window.showQuickPick(
@@ -310,9 +302,7 @@ async function chooseInlineFix(): Promise<void> {
     if (!selected) {
       return;   // Esc: termina la revisión.
     }
-    // Muestra el diff lado a lado del cambio elegido.
     await showIndividualProposal(selected.fix);
-    // Pregunta qué hacer con ESE cambio.
     const action = await vscode.window.showQuickPick(
       ['Aceptar este cambio', 'Rechazar este cambio', 'Volver a la lista'],
       {
@@ -336,8 +326,7 @@ async function chooseInlineFix(): Promise<void> {
   vscode.window.showInformationMessage('No quedan cambios por revisar.');
 }
 
-// Aplica UN solo fix a su archivo y lo guarda. Devuelve true si lo logró.
-// Se usa para aceptar un cambio individual mientras se revisa.
+// Aplica UN fix a su archivo y lo guarda. Devuelve true si lo logró.
 async function applyOneFix(fix: Fix): Promise<boolean> {
   const uri = resolveFixUri(fix);
   if (!uri) {
@@ -364,19 +353,17 @@ async function applyOneFix(fix: Fix): Promise<boolean> {
   const range = computeRange(doc, fix);
   if (range) { editor.revealRange(range, vscode.TextEditorRevealType.InCenter); }
   await doc.save();
-  // Quita este fix de la lista de pendientes.
   proposalFixes = proposalFixes.filter((f) => f.id !== fix.id);
   return true;
 }
 
-// Aplica TODOS los fixes directamente en los archivos (quedan SIN guardar).
-// Antes de tocar nada, guarda el snapshot original para el gutter de diff.
+// Aplica TODOS los fixes en los archivos (quedan SIN guardar). Antes de tocar
+// nada, guarda el snapshot original para el gutter de diff.
 async function applyAllFixes(fixes: Fix[]): Promise<{ applied: number; skipped: Fix[] }> {
   originalSnapshots.clear();
   touchedFiles = [];
   currentFileIndex = 0;
 
-  // Agrupa los fixes por archivo.
   const byFile = new Map<string, { uri: vscode.Uri; fixes: Fix[] }>();
   for (const fx of fixes) {
     const uri = resolveFixUri(fx);
@@ -397,7 +384,7 @@ async function applyAllFixes(fixes: Fix[]): Promise<{ applied: number; skipped: 
       skipped.push(...fileFixes);
       continue;
     }
-    // Snapshot del original (contenido en disco) ANTES de editar.
+    // Snapshot del original ANTES de editar.
     originalSnapshots.set(uri.toString(), doc.getText());
 
     const edit = new vscode.WorkspaceEdit();
@@ -415,18 +402,17 @@ async function applyAllFixes(fixes: Fix[]): Promise<{ applied: number; skipped: 
   return { applied, skipped };
 }
 
-// Abre un archivo tocado y salta a su primer cambio (abre el peek de diff).
+// Abre un archivo tocado y salta a su primer cambio (gutter verde/rojo).
 async function showFileWithChanges(index: number): Promise<void> {
   if (touchedFiles.length === 0) { return; }
   currentFileIndex = (index + touchedFiles.length) % touchedFiles.length;
   const uri = touchedFiles[currentFileIndex];
   const doc = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(doc, { preview: false });
-  // Salta al primer cambio y abre el inline diff (gutter verde/rojo).
   await vscode.commands.executeCommand('editor.action.dirtydiff.next');
 }
 
-// Acepta todos: guarda los archivos tocados.
+// Guarda los archivos tocados.
 async function acceptAll(): Promise<number> {
   let saved = 0;
   for (const uri of touchedFiles) {
@@ -438,7 +424,7 @@ async function acceptAll(): Promise<number> {
   return saved;
 }
 
-// Rechaza todos: restaura cada archivo a su snapshot original (sin guardar lo del agente).
+// Restaura cada archivo a su snapshot original (descarta lo del agente).
 async function rejectAll(): Promise<number> {
   let reverted = 0;
   for (const uri of touchedFiles) {
@@ -468,8 +454,7 @@ const handler: vscode.ChatRequestHandler = async (
   const command = request.command ?? '';
   const project = workspacePath();
 
-  // HITL 1: nombre de la carpeta del informe. SOLO se pide cuando el usuario
-  // pide EXPLÍCITAMENTE un análisis con /sast o /full.
+  // HITL 1: nombre de la carpeta del informe, solo con /sast o /full.
   let folderName = '';
   if (command === 'sast' || command === 'full') {
     folderName =
@@ -511,7 +496,6 @@ const handler: vscode.ChatRequestHandler = async (
     }
   }
 
-  // Aviso de primera ejecución.
   try {
     const fr = await fetch(`${serverUrl()}/first-run`);
     if (fr.ok && ((await fr.json()) as { first_run: boolean }).first_run) {
@@ -579,11 +563,9 @@ const handler: vscode.ChatRequestHandler = async (
       }
     }
 
-    // UNA sola emisión del informe completo -> no colapsa en "Completed N steps".
+    // UNA sola emisión -> no colapsa en "Completed N steps".
     stream.markdown(out);
 
-    // Una acción para la sugerencia inline y otra para aceptar todo; evita una
-    // columna de botones por cada vulnerabilidad.
     if (fixes.length > 0) {
       stream.button({
         command: 'apisec.chooseInlineFix',
@@ -619,7 +601,6 @@ export function activate(context: vscode.ExtensionContext) {
   // QuickDiffProvider para pintar el gutter verde/rojo.
   const originalProvider = new (class implements vscode.TextDocumentContentProvider {
     provideTextDocumentContent(uri: vscode.Uri): string {
-      // El path del uri virtual corresponde al uri real del archivo.
       const realUri = uri.with({ scheme: 'file' });
       return originalSnapshots.get(realUri.toString()) ?? '';
     }
@@ -664,7 +645,6 @@ export function activate(context: vscode.ExtensionContext) {
   };
   context.subscriptions.push(quickDiffSC);
 
-  // Comando principal: aplica los cambios y abre el primer archivo con su diff.
   context.subscriptions.push(
     vscode.commands.registerCommand('apisec.previewChanges', async (fixes: Fix[]) => {
       if (!fixes || fixes.length === 0) {
@@ -717,8 +697,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       const touchedCount = touchedFiles.length;
       const saved = await acceptAll();
-      // Los fixes que no se pudieron ubicar siguen pendientes; los aplicados
-      // dejan de aparecer aunque el botón original del chat conserve sus args.
+      // Los que no se pudieron ubicar siguen pendientes.
       proposalFixes = skipped;
       if (proposalFixes.length === 0) {
         clearProposalState();
@@ -730,10 +709,8 @@ export function activate(context: vscode.ExtensionContext) {
       );
     }),
     vscode.commands.registerCommand('apisec.rejectProposal', async () => {
-      // Si ya se habían aplicado cambios en archivos (p. ej. "Aceptar este" o
-      // "Aceptar todos" antes de rechazar), hay que REVERTIRLOS, no solo limpiar
-      // la lista de pendientes. rejectAll restaura los archivos a su original y
-      // limpia touchedFiles/originalSnapshots.
+      // Si ya se aplicaron cambios antes de rechazar, hay que REVERTIRLOS, no
+      // solo limpiar la lista de pendientes.
       const reverted = await rejectAll();
       clearProposalState();
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
@@ -765,7 +742,6 @@ export function activate(context: vscode.ExtensionContext) {
       }
       vscode.window.showInformationMessage(msg);
     }),
-    // Navegar al siguiente archivo con cambios.
     vscode.commands.registerCommand('apisec.nextChange', async () => {
       if (touchedFiles.length === 0) {
         vscode.window.showInformationMessage('No hay más cambios por revisar.');
@@ -773,7 +749,6 @@ export function activate(context: vscode.ExtensionContext) {
       }
       await showFileWithChanges(currentFileIndex + 1);
     }),
-    // Aceptar todo: guarda los archivos tocados.
     vscode.commands.registerCommand('apisec.acceptAll', async () => {
       const saved = await acceptAll();
       clearProposalState();
@@ -781,7 +756,6 @@ export function activate(context: vscode.ExtensionContext) {
         saved > 0 ? `Cambios guardados en ${saved} archivo(s).` : 'No había cambios sin guardar.'
       );
     }),
-    // Rechazar todo: restaura los archivos a su estado original.
     vscode.commands.registerCommand('apisec.rejectAll', async () => {
       const reverted = await rejectAll();
       clearProposalState();
@@ -790,9 +764,6 @@ export function activate(context: vscode.ExtensionContext) {
       );
     })
   );
-
-  // Acciones en la barra de comandos (paleta) para navegar/aceptar/rechazar.
-  // Se exponen también como comandos normales por si el usuario los invoca.
 }
 
 export function deactivate() {}

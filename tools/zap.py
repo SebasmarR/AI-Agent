@@ -38,10 +38,8 @@ ZAP_IMAGE = os.getenv("ZAP_DOCKER_IMAGE", "zaproxy/zap-stable")
 # del proceso que ejecuta el agente (p. ej. uvicorn lanzado desde otra shell).
 _local = os.environ.get("LOCALAPPDATA", "")
 _DOCKER_CANDIDATES = (
-    # Docker Desktop instalado desde Microsoft Store (por usuario).
     os.path.join(_local, "Programs", "DockerDesktop",
                  "resources", "bin", "docker.exe"),
-    # Instalación clásica (para todos los usuarios).
     r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",
     r"C:\ProgramData\DockerDesktop\version-bin\docker.exe",
 )
@@ -217,14 +215,13 @@ def zap_dast_scan(target_url: str, openapi_path: str = "") -> str:
         tmp_path = Path(tmp)
         report_name = "zap-report.json"
 
-        # Montamos el tmp como /zap/wrk (directorio de trabajo de ZAP) para
-        # recoger el reporte generado.
+        # Monta el tmp como /zap/wrk (directorio de trabajo de ZAP) para recoger
+        # el reporte generado.
         mount = f"{tmp_path}:/zap/wrk/:rw"
 
-        # Solo usamos api-scan si hay un OpenAPI y además es VÁLIDO. Si el spec
-        # no es un OpenAPI real (p. ej. una colección de Postman), api-scan falla
-        # con "info.title missing"; en ese caso usamos el baseline scan, que no
-        # necesita spec. Esta validación evita el error que rompía el DAST.
+        # Solo usamos api-scan si hay un OpenAPI VÁLIDO. Si el spec no lo es
+        # (p. ej. una colección de Postman), api-scan falla con "info.title
+        # missing"; en ese caso usamos el baseline scan, que no necesita spec.
         spec_text = None
         use_api_scan = False
         if openapi_path and (openapi_path.startswith(("http://", "https://"))
@@ -284,13 +281,11 @@ def zap_dast_scan(target_url: str, openapi_path: str = "") -> str:
             return _result("timeout", target_url,
                            f"ZAP superó el límite de {TIMEOUT} segundos.")
 
-        # 2) Si el api-scan NO generó reporte (p. ej. el spec es válido para
-        #    Schemathesis pero ZAP lo rechaza por ser más estricto), reintentamos
-        #    con el baseline scan, que no necesita spec y siempre funciona contra
-        #    la URL en vivo. Así el DAST SIEMPRE da resultados si la API responde.
+        # 2) Si el api-scan NO generó reporte (ZAP es más estricto que
+        #    Schemathesis con el spec), reintentamos con el baseline scan, que no
+        #    necesita spec y funciona contra la URL en vivo.
         used_fallback = False
         if use_api_scan and (report_path is None or not report_path.is_file()):
-            # Limpia cualquier .json parcial que haya quedado del api-scan.
             for leftover in tmp_path.rglob("*.json"):
                 try:
                     leftover.unlink()

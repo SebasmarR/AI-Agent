@@ -135,7 +135,6 @@ def main():
         state = {"user_input": message}
         if scan_target is not None:
             state["project_path"] = str(scan_target)
-            # El informe se guarda dentro de la carpeta del proyecto analizado.
             state["output_base"] = str(scan_target)
 
         try:

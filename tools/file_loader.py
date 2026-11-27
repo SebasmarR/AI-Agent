@@ -10,25 +10,23 @@ SUPPORTED_EXTENSIONS = {
 IGNORED_DIRECTORIES = {
     ".git", ".venv", "venv", "env", "node_modules", "__pycache__",
     ".mypy_cache", ".pytest_cache", "dist", "build", ".agent_venv",
-    # Carpetas que casi nunca contienen la lógica vulnerable de la API:
-    # librerías de terceros ("vendored"), estáticos, documentación, etc.
     "vendor", "vendored", "third_party", "static", "assets", "public",
     "images", "img", "fonts", "docs", "migrations", "coverage",
     ".github", ".idea", ".vscode", "bin", "obj", "target", "out",
 }
-# Archivos que son librerías empaquetadas/minificadas o ruido, no código propio.
+# Librerías empaquetadas/minificadas o ruido, no código propio.
 IGNORED_FILE_PATTERNS = (
     ".min.js", ".min.css", ".bundle.js", "-lock.json", ".lock",
     "filesaver", "fontkit", "jquery", "bootstrap", "swagger-ui",
     "polyfill", "vendor", "chunk",
 )
-# Nombres/segmentos de ruta que indican archivos de LÓGICA (se priorizan).
+# Segmentos de ruta que indican archivos de LÓGICA (se priorizan).
 PRIORITY_HINTS = (
     "controller", "route", "router", "service", "api", "view", "handler",
     "endpoint", "auth", "login", "user", "model", "repository", "dao",
     "middleware", "security", "config", "app", "main", "server", "resource",
 )
-# Tope de archivos y de tamaño total enviado, para no reventar la cuota del LLM.
+# Tope de archivos y de tamaño total, para no reventar la cuota del LLM.
 MAX_FILES = 120
 MAX_FILE_SIZE = 1_000_000
 MAX_TOTAL_CHARS = 600_000
@@ -42,7 +40,6 @@ def _is_noise(rel_path: Path) -> bool:
         return True
     if any(pat in name for pat in IGNORED_FILE_PATTERNS):
         return True
-    # Heurística: archivos .js enormes en una sola línea suelen ser minificados.
     return False
 
 
@@ -69,8 +66,7 @@ def build_message(user_input: str) -> tuple[str, Path | None]:
             break
 
     if path is not None and path.is_dir():
-        # 1) Recoge TODOS los candidatos de código, descartando ruido conocido
-        #    (librerías de terceros, minificados, estáticos, docs, tests...).
+        # Recoge los candidatos de código, descartando ruido conocido.
         candidates = []
         for child in path.rglob("*"):
             if not child.is_file():
@@ -88,14 +84,12 @@ def build_message(user_input: str) -> tuple[str, Path | None]:
                 continue
             candidates.append(child)
 
-        # 2) Ordena priorizando los archivos de LÓGICA de la API (controllers,
-        #    routes, services, auth, models...) para que, si hay que recortar,
-        #    se recorte el ruido y no lo relevante.
+        # Prioriza los archivos de LÓGICA para que, si hay que recortar, se
+        # recorte el ruido y no lo relevante.
         candidates.sort(key=lambda c: (_priority(c.relative_to(path)),
                                        str(c.relative_to(path)).lower()))
 
-        # 3) Aplica los topes de nº de archivos y de tamaño total (para no
-        #    exceder el contexto del modelo ni la cuota de la API).
+        # Aplica los topes de nº de archivos y de tamaño total.
         sections = []
         total_chars = 0
         used = 0

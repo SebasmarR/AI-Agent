@@ -15,8 +15,8 @@ load_dotenv()
 
 app = FastAPI(title="API Security Agent")
 
-# Archivo-marca: existe tras la primera ejecución. Sirve para avisar al usuario
-# que la PRIMERA corrida tarda más (Semgrep baja reglas, Docker baja la imagen ZAP).
+# Marca que existe tras la primera ejecución: la primera corrida tarda más
+# (Semgrep baja reglas, Docker baja la imagen de ZAP).
 _FIRST_RUN_MARK = Path(__file__).resolve().parent / \
     "tools" / "bin" / ".first_run_done"
 
@@ -27,7 +27,6 @@ def first_run():
     return {"first_run": not _FIRST_RUN_MARK.exists()}
 
 
-# Un grafo con checkpointer en memoria para que cada request sea unico
 _graph = build_graph(checkpointer=InMemorySaver())
 
 
@@ -35,11 +34,9 @@ class AnalyzeRequest(BaseModel):
     """Lo que envía la extensión de VS Code."""
     prompt: str
     command: str = ""
-    # carpeta del proyecto (workspace del usuario)
     project_path: str = ""
-    # dónde guardar el informe (workspace del usuario)
     output_base: str = ""
-    folder_name: str = ""         # nombre de la carpeta del informe (HITL)
+    folder_name: str = ""
     base_url: str = ""
     openapi_path: str = ""
     authorized: bool = False
@@ -51,9 +48,7 @@ class AnalyzeResponse(BaseModel):
     run_dir: str = ""
     timings: dict = {}
     needs_api_url: bool = False       # True si el DAST se saltó por falta de URL
-    # Cambios estructurados propuestos (para aplicar en el editor con do/undo).
     fixes: list = []
-    # Guía de remediación (Markdown) de la fase propositiva. Queda en fixes.md.
     fixes_md: str = ""
 
 
@@ -89,7 +84,6 @@ def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
     state = {
         "user_input": user_input,
         "project_path": project_path or req.prompt,
-        # El informe se guarda en el workspace del usuario (o en su proyecto).
         "output_base": req.output_base or project_path,
         "folder_name": req.folder_name,
     }
@@ -97,8 +91,7 @@ def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
     result = _graph.invoke(state, config=config)
 
     # El grafo puede pausar en dos puntos (HITL): nombre de carpeta y datos del
-    # DAST. Resolvemos cada interrupción según su tipo con lo que mandó la
-    # extensión.
+    # DAST. Resolvemos cada interrupción según su tipo.
     needs_url = False
     while _interrupts(result):
         payload = getattr(_interrupts(result)[0], "value", {}) or {}
@@ -116,7 +109,6 @@ def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
                 Command(resume={"authorized": False}), config=config)
             needs_url = True
 
-    # Marca que ya hubo al menos una ejecución (para el aviso de "primera vez").
     try:
         _FIRST_RUN_MARK.parent.mkdir(parents=True, exist_ok=True)
         _FIRST_RUN_MARK.touch(exist_ok=True)
